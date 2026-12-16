@@ -1,0 +1,32 @@
+# Mini Claude – versies
+
+Regels (de app is in bèta, dus het eerste getal blijft **0**):
+
+- **Laatste getal omhoog** (0.5.0 → 0.5.1): kleine verbetering of foutherstel.
+- **Middelste getal omhoog** (0.5.1 → 0.6.0): nieuwe functie. Het laatste getal gaat dan terug naar 0.
+- **Eerste getal omhoog**: pas bij de echte, niet-bèta versie. Daarna gaan de andere twee terug naar 0.
+
+## 0.5.0
+- Versienummer in Instellingen.
+- Fix: de app bleef hangen op "Modellen zoeken…". De app onthoudt nu zelf welke modellen gedownload zijn en vraagt de browsercache niet meer bij het opstarten.
+
+## 0.4.0
+- Zoeken op Wikipedia met een compacte kennisbank die ook offline werkt.
+
+## 0.3.2
+- Bibliotheek-cache blijft bewaard bij updates.
+
+## 0.3.1
+- Sneller opstarten.
+
+## 0.3.0
+- Uploadmenu (foto naar tekst, foto naar vision-model, tekstbestand) en studiehulp.
+
+## 0.2.0
+- Gesprekken en geheugen opslaan, afbeeldingen lezen met een vision-model.
+
+## 0.1.1
+- Hernoemd naar Mini Claude.
+
+## 0.1.0
+- Eerste versie: offline chat in de browser.

@@ -44,6 +44,21 @@ const store = {
   },
 };
 
+// Versie: 0 = bèta. Nieuwe functie -> middelste +1, laatste terug naar 0. Kleine fix -> laatste +1.
+const APP_VERSION = '0.5.0';
+
+const withTimeout = (p, ms) =>
+  Promise.race([Promise.resolve(p), new Promise((r) => setTimeout(() => r(undefined), ms))]);
+
+// Eigen lijstje van gedownloade modellen: bij het opstarten hoeft de browsercache dan niet bevraagd te worden.
+const dl = {
+  list() { const v = store.get('downloaded', null); return Array.isArray(v) ? v : null; },
+  has(id) { return (this.list() || []).includes(id); },
+  add(id) { const l = this.list() || []; if (!l.includes(id)) { l.push(id); store.set('downloaded', l); } },
+  remove(id) { const l = this.list(); if (l) store.set('downloaded', l.filter((x) => x !== id)); },
+  set(l) { store.set('downloaded', l); },
+};
+
 // Gesprekken (met kleine voorbeeldafbeeldingen) in IndexedDB
 const idb = {
   p: null,
@@ -635,10 +650,7 @@ function refreshModelOptions() {
 async function _refreshModelOptions() {
   const sel = $('#modelSelect');
   const prev = sel.value || store.get('lastModel');
-  // Alle cachecontroles tegelijk in plaats van een voor een
-  await Promise.all(state.models.map(async (m) => {
-    try { m._cached = await state.webllm.hasModelInCache(m.model_id); } catch { m._cached = false; }
-  }));
+  for (const m of state.models) m._cached = dl.has(m.model_id);
   sel.innerHTML = '';
   for (const m of state.models) {
     const cached = m._cached;
@@ -656,6 +668,30 @@ async function _refreshModelOptions() {
     sel.value = def ? def.model_id : sel.options[0]?.value;
   }
   updateModelHint();
+  verifyDownloaded();
+}
+
+// Eenmalige controle op de achtergrond voor wie nog geen eigen lijstje heeft. Blokkeert nooit iets.
+let verifying = false;
+async function verifyDownloaded() {
+  if (verifying || dl.list() !== null || !state.webllm) return;
+  verifying = true;
+  try {
+    const found = [];
+    let complete = true;
+    const queue = [...state.models];
+    const worker = async () => {
+      while (queue.length) {
+        const m = queue.shift();
+        let r;
+        try { r = await withTimeout(state.webllm.hasModelInCache(m.model_id), 5000); } catch { r = false; }
+        if (r === undefined) { complete = false; queue.length = 0; return; }
+        if (r) found.push(m.model_id);
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    if (complete) { dl.set([...new Set(found)]); await _refreshModelOptions(); }
+  } finally { verifying = false; }
 }
 
 function updateModelHint() {
@@ -719,6 +755,7 @@ async function loadModel(id) {
     if (state.perf) state.perf.model = (performance.now() - state.loadStart) / 1000;
     state.modelId = id;
     store.set('lastModel', id);
+    dl.add(id);
     store.set('loadingModel', null);
     try { navigator.storage?.persist?.(); } catch { /* negeren */ }
     if (!isVision(id) && state.pending?.full) clearPending();
@@ -1181,9 +1218,7 @@ async function renderCached() {
   box.innerHTML = '';
   let any = false;
   for (const m of state.models) {
-    let cached = false;
-    try { cached = await state.webllm.hasModelInCache(m.model_id); } catch { /* negeren */ }
-    if (!cached) continue;
+    if (!dl.has(m.model_id)) continue;
     any = true;
     const row = document.createElement('div');
     row.className = 'cached';
@@ -1203,6 +1238,7 @@ async function renderCached() {
           renderStatus();
         }
         await state.webllm.deleteModelAllInfoInCache(m.model_id);
+        dl.remove(m.model_id);
       } catch (e) { console.error(e); }
       await refreshModelOptions();
       await renderCached();
@@ -1222,6 +1258,7 @@ function renderPerf() {
   const p = state.perf || {};
   const f = (k, label) => (p[k] != null ? `${label} ${p[k].toFixed(1).replace('.', ',')} s` : null);
   const parts = [f('lib', 'bibliotheek'), f('ready', 'klaar voor model'), f('model', 'model laden')].filter(Boolean);
+  $('#verInfo').textContent = `Mini Claude versie ${APP_VERSION} (bèta)`;
   $('#perfInfo').textContent = parts.length ? 'Laadtijd (laatste keer): ' + parts.join(' · ') + '.' : '';
 }
 
@@ -1428,7 +1465,8 @@ async function main() {
   // Snelle route: het laatst gebruikte model meteen starten, zonder eerst de hele lijst op te bouwen.
   const rec = last && modelRec(last);
   if (rec) {
-    try { rec._cached = await state.webllm.hasModelInCache(last); } catch { rec._cached = false; }
+    if (dl.list() !== null) rec._cached = dl.has(last);
+    else { try { rec._cached = (await withTimeout(state.webllm.hasModelInCache(last), 3500)) === true; } catch { rec._cached = false; } }
     if (rec._cached) {
       lap('ready');
       loadModel(last);

@@ -100,3 +100,8 @@ Let op: dit is Wikipedia, geen algemene zoekmachine. Nieuws en prijzen vind je e
 - `manifest.webmanifest` en de `*.png`-bestanden: het beginscherm-icoon
 
 Bij het aanpassen van bestanden verhoog je `VERSION` bovenin `sw.js`, zodat iPads de nieuwe versie ophalen.
+
+
+## Versies
+
+Huidige versie: **0.5.0 (bèta)**, te zien onderaan Instellingen. Alle regels en de lijst met wijzigingen staan in `CHANGELOG.md`.
