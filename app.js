@@ -45,8 +45,9 @@ const store = {
 };
 
 // Versie: 0 = bèta. Nieuwe functie -> middelste +1, laatste terug naar 0. Kleine fix -> laatste +1.
-const APP_VERSION = '0.5.0';
+const APP_VERSION = '0.5.1';
 
+document.addEventListener('DOMContentLoaded',()=>{const t=document.querySelector('#verTag');if(t)t.textContent='v'+APP_VERSION;});
 const withTimeout = (p, ms) =>
   Promise.race([Promise.resolve(p), new Promise((r) => setTimeout(() => r(undefined), ms))]);
 

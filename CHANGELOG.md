@@ -6,6 +6,9 @@ Regels (de app is in bèta, dus het eerste getal blijft **0**):
 - **Middelste getal omhoog** (0.5.1 → 0.6.0): nieuwe functie. Het laatste getal gaat dan terug naar 0.
 - **Eerste getal omhoog**: pas bij de echte, niet-bèta versie. Daarna gaan de andere twee terug naar 0.
 
+## 0.5.1
+- Versienummer staat nu ook naast de naam bovenaan.
+
 ## 0.5.0
 - Versienummer in Instellingen.
 - Fix: de app bleef hangen op "Modellen zoeken…". De app onthoudt nu zelf welke modellen gedownload zijn en vraagt de browsercache niet meer bij het opstarten.
