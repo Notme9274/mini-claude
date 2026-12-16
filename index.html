@@ -116,6 +116,8 @@ select,textarea,input[type=number]{width:100%;padding:11px 12px;border:1px solid
 #modeNote{font-size:12.5px;color:var(--muted)}
 .chip{display:inline-block;max-width:85%;margin:0 0 6px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #attachPrev .edit{width:auto;padding:0 12px;font-size:14px;color:var(--accent);border:1px solid var(--line);border-radius:10px}
+.src{font-size:12.5px;color:var(--muted);margin-top:6px}
+.src a{color:var(--accent)}
 .opt{margin:0 0 14px}
 .opt .btn{width:100%;text-align:left}
 .opt p{margin:6px 2px 0}
@@ -162,7 +164,7 @@ dialog input[type=range]{width:100%}
     <div id="messages"></div>
     <div id="empty">
       <h1>Hoi 👋</h1>
-      <p>Een kleine AI die volledig op dit apparaat draait.<br>Je gesprekken verlaten je iPad nooit.</p>
+      <p>Een kleine AI die volledig op dit apparaat draait.<br>Je gesprekken blijven op je iPad. Met Zoeken aan gaan alleen zoekwoorden naar Wikipedia.</p>
       <div class="chips" id="chips">
         <button>Leg uit wat een zwart gat is</button>
         <button>Schrijf een vriendelijke mail om een afspraak te verzetten</button>
@@ -192,6 +194,7 @@ dialog input[type=range]{width:100%}
 
   <div id="modebar">
     <button class="pill" id="btnStudy" type="button" aria-pressed="false">Studiehulp</button>
+    <button class="pill" id="btnWeb" type="button" aria-pressed="true">Zoeken</button>
     <span id="modeNote"></span>
   </div>
 
@@ -289,6 +292,14 @@ dialog input[type=range]{width:100%}
     </select>
 
     <label class="chk"><input type="checkbox" id="setBig"><span>Lange teksten (grotere context). Kost meer geheugen en geldt vanaf de volgende keer dat je een model start.</span></label>
+
+    <label for="setLang">Zoeken op internet</label>
+    <select id="setLang">
+      <option value="nl">Wikipedia Nederlands (daarna Engels)</option>
+      <option value="en">Wikipedia Engels</option>
+    </select>
+    <p class="small" id="kbInfo"></p>
+    <div class="row"><button class="btn ghost" id="btnKbWipe" type="button">Kennisbank wissen</button></div>
 
     <label>Gedownloade modellen</label>
     <div id="cachedList" class="small">laden…</div>

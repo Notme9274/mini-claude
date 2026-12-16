@@ -68,6 +68,19 @@ Tips voor betere antwoorden:
 - Bij lange teksten: zet onder Instellingen **Lange teksten** aan en start het model opnieuw. Dit kost meer geheugen.
 - Controleer rekenwerk en feiten altijd zelf. Kleine modellen maken fouten, ook in wiskunde.
 
+## Zoeken op internet en offline kennis
+Met de knop **Zoeken** (naast Studiehulp) zoekt Mini Claude bij elke vraag op Wikipedia als je internet hebt. De gevonden tekst gaat mee naar het model en onder het antwoord staat de bron met een link. Er gaan alleen zoekwoorden naar Wikipedia, niet je hele gesprek.
+
+Zonder internet gebruikt de app wat eerder is opgezocht en bewaard. Dan staat er onder het antwoord "(opgeslagen op …)", zodat je weet dat de informatie ouder kan zijn. Is er niets passends opgeslagen, dan krijgt het model geen extra informatie en zegt het dat eerlijk als het iets niet weet.
+
+Hoe de opslag werkt, kort:
+- Per artikel bewaart de app alleen de inleiding (ongeveer 1100 tekens) plus de 60 belangrijkste zoekwoorden. Dat is ongeveer 1 kB per artikel.
+- Hetzelfde artikel wordt maar één keer opgeslagen; bij opnieuw opzoeken wordt het bijgewerkt.
+- De kennisbank houdt maximaal 400 artikelen en 600 kB tekst bij. Daarboven gaat het minst recent gebruikte artikel eruit.
+- Onder Instellingen zie je hoeveel er is opgeslagen en kun je alles wissen. Je kunt daar ook kiezen tussen Nederlandse en Engelse Wikipedia.
+
+Let op: dit is Wikipedia, geen algemene zoekmachine. Nieuws en prijzen vind je er niet. Een echte webzoekmachine kan niet rechtstreeks vanuit een browser-app zonder eigen server of betaalde sleutel.
+
 ## Goed om te weten
 - Kleine modellen maken vaker fouten en verzinnen sneller dingen dan grote. Controleer belangrijke antwoorden.
 - Nederlands werkt het best met Llama-3.2, Qwen2.5 en Gemma. De kleinste modellen zijn in het Nederlands zwakker.

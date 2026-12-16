@@ -51,8 +51,12 @@ const idb = {
     if (!this.p) {
       this.p = new Promise((res, rej) => {
         try {
-          const r = indexedDB.open('miniclaude', 1);
-          r.onupgradeneeded = () => r.result.createObjectStore('chats', { keyPath: 'id' });
+          const r = indexedDB.open('miniclaude', 2);
+          r.onupgradeneeded = () => {
+            const d = r.result;
+            if (!d.objectStoreNames.contains('chats')) d.createObjectStore('chats', { keyPath: 'id' });
+            if (!d.objectStoreNames.contains('kb')) d.createObjectStore('kb', { keyPath: 'id' });
+          };
           r.onsuccess = () => res(r.result);
           r.onerror = () => rej(r.error);
           r.onblocked = () => rej(new Error('IndexedDB geblokkeerd'));
@@ -61,11 +65,11 @@ const idb = {
     }
     return this.p;
   },
-  async tx(mode, fn) {
+  async tx(mode, fn, store = 'chats') {
     const d = await this.open();
     return new Promise((res, rej) => {
-      const t = d.transaction('chats', mode);
-      const req = fn(t.objectStore('chats'));
+      const t = d.transaction(store, mode);
+      const req = fn(t.objectStore(store));
       t.oncomplete = () => res(req ? req.result : undefined);
       t.onerror = () => rej(t.error);
       t.onabort = () => rej(t.error);
@@ -75,6 +79,10 @@ const idb = {
   put(c) { return this.tx('readwrite', (s) => s.put(c)); },
   del(id) { return this.tx('readwrite', (s) => s.delete(id)); },
   clear() { return this.tx('readwrite', (s) => s.clear()); },
+  kbAll() { return this.tx('readonly', (s) => s.getAll(), 'kb'); },
+  kbPut(d) { return this.tx('readwrite', (s) => s.put(d), 'kb'); },
+  kbDel(id) { return this.tx('readwrite', (s) => s.delete(id), 'kb'); },
+  kbClear() { return this.tx('readwrite', (s) => s.clear(), 'kb'); },
 };
 
 const newChatObj = () => ({ id: uid(), title: '', updated: Date.now(), messages: [] });
@@ -94,7 +102,7 @@ const state = {
   busy: false,
   ctx: 4096,
   settings: Object.assign(
-    { system: DEFAULT_SYSTEM, temperature: 0.7, maxTokens: 768, memory: '', study: false, bigCtx: false, ocrLang: 'nld+eng' },
+    { system: DEFAULT_SYSTEM, temperature: 0.7, maxTokens: 768, memory: '', study: false, bigCtx: false, ocrLang: 'nld+eng', web: true, searchLang: 'nl' },
     store.get('settings', {})
   ),
 };
@@ -180,7 +188,7 @@ function nearBottom() {
 }
 function toBottom() { const s = scroller(); s.scrollTop = s.scrollHeight; }
 
-function addBubble(role, text, img, doc) {
+function addBubble(role, text, img, doc, sources) {
   const el = document.createElement('div');
   el.className = 'msg ' + role;
   if (img) {
@@ -204,12 +212,13 @@ function addBubble(role, text, img, doc) {
   $('#messages').appendChild(el);
   if (role === 'user') body.textContent = text;
   else body.innerHTML = formatMessage(text);
+  if (sources?.length) renderSources(el, sources);
   $('#empty').hidden = true;
   return { el, body, meta };
 }
 function renderAll() {
   $('#messages').innerHTML = '';
-  for (const m of state.chat.messages) addBubble(m.role, m.content, m.img, m.doc);
+  for (const m of state.chat.messages) addBubble(m.role, m.content, m.img, m.doc, m.sources);
   $('#empty').hidden = state.chat.messages.length > 0;
   toBottom();
 }
@@ -316,6 +325,227 @@ function renderChatList() {
     row.append(open, del);
     box.appendChild(row);
   }
+}
+
+/* ---------- kennisbank: opgezochte informatie, ook offline bruikbaar ---------- */
+// Opslag in het kort: per artikel alleen de inleiding (max ~1100 tekens) plus een vaste lijst van de
+// 60 belangrijkste zoekwoorden. Dubbele artikelen worden samengevoegd (zelfde id). Bij te veel artikelen
+// of tekst gaat het minst recent gebruikte artikel eruit. De zoekindex staat in het geheugen en wordt
+// bij het opstarten uit die zoekwoorden opgebouwd, dus er is geen zware verwerking nodig.
+const KB_SNIPPET = 900;
+const STOP = new Set((
+  'de het een en van in op te dat die dit deze is zijn was waren wordt worden voor met als aan bij om ook maar of niet wel dan nog naar uit door over ' +
+  'wat wie hoe waarom waar wanneer welke welk kan kun kunt je jij jou mij me mijn ik we ons uw hij zij ze er hier daar leg uitleg vertel geef maak help even graag alsjeblieft ' +
+  'the an of to and is are was were for with on at by from that this these those what who how why when where which can could you your my it its be been do does did explain tell please'
+).split(' '));
+const fmtDate = (t) => new Date(t).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric' });
+const plain = (w) => w.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+function stem(w) {
+  if (w.length >= 5 && w.endsWith('en')) return w.slice(0, -2);
+  if (w.length >= 5 && /[se]$/.test(w)) return w.slice(0, -1);
+  return w;
+}
+function tokenize(text) {
+  return plain(String(text).toLowerCase())
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !STOP.has(w))
+    .map(stem);
+}
+function docTokens(title, text) {
+  const f = new Map();
+  for (const t of tokenize(title)) f.set(t, (f.get(t) || 0) + 5);
+  for (const t of tokenize(text)) f.set(t, (f.get(t) || 0) + 1);
+  return [...f.entries()].sort((a, b) => b[1] - a[1]).slice(0, 60).map((e) => e[0]);
+}
+
+const kb = {
+  maxDocs: 400,
+  maxChars: 600000,
+  docs: new Map(),
+  df: new Map(),
+  sets: new Map(), // id -> { tk: Set, title: Set }
+  chars: 0,
+  async load() {
+    try { for (const d of (await idb.kbAll()) || []) this._index(d); } catch (e) { console.warn('Kennisbank laden mislukt', e); }
+  },
+  _index(d) {
+    if (this.docs.has(d.id)) this._unindex(this.docs.get(d.id));
+    this.docs.set(d.id, d);
+    this.chars += d.text.length;
+    const tk = new Set(d.tk);
+    this.sets.set(d.id, { tk, title: new Set(tokenize(d.title)) });
+    for (const t of tk) this.df.set(t, (this.df.get(t) || 0) + 1);
+  },
+  _unindex(d) {
+    this.chars -= d.text.length;
+    for (const t of new Set(d.tk)) {
+      const n = (this.df.get(t) || 1) - 1;
+      if (n <= 0) this.df.delete(t); else this.df.set(t, n);
+    }
+    this.docs.delete(d.id);
+    this.sets.delete(d.id);
+  },
+  async save(items) {
+    const now = Date.now();
+    for (const it of items) {
+      const old = this.docs.get(it.id);
+      const text = it.text.slice(0, 1100);
+      const d = {
+        id: it.id, title: it.title, lang: it.lang, url: it.url, text,
+        tk: docTokens(it.title, text),
+        fetched: now, used: now, hits: (old?.hits || 0) + 1,
+      };
+      this._index(d);
+      try { await idb.kbPut(d); } catch (e) { console.warn('Kennisbank opslaan mislukt', e); }
+    }
+    await this.evict();
+  },
+  async evict() {
+    while (this.docs.size > this.maxDocs || this.chars > this.maxChars) {
+      let oldest = null;
+      for (const d of this.docs.values()) if (!oldest || d.used < oldest.used) oldest = d;
+      if (!oldest) break;
+      this._unindex(oldest);
+      try { await idb.kbDel(oldest.id); } catch { /* negeren */ }
+    }
+  },
+  touch(d) {
+    d.used = Date.now();
+    d.hits = (d.hits || 0) + 1;
+    idb.kbPut(d).catch(() => {});
+  },
+  search(query, k = 3) {
+    const qt = [...new Set(tokenize(query))];
+    if (!qt.length || !this.docs.size) return [];
+    const N = this.docs.size;
+    const need = Math.min(2, qt.length);
+    const scored = [];
+    for (const d of this.docs.values()) {
+      const sets = this.sets.get(d.id);
+      let score = 0;
+      let hit = 0;
+      for (const t of qt) {
+        if (!sets.tk.has(t)) continue;
+        hit++;
+        score += Math.log(1 + N / ((this.df.get(t) || 0) + 0.5)) * (sets.title.has(t) ? 3 : 1);
+      }
+      if (hit >= need) scored.push({ d, s: score * (hit / qt.length) });
+    }
+    scored.sort((a, b) => b.s - a.s);
+    return scored.slice(0, k).map((x) => x.d);
+  },
+  async clear() {
+    this.docs.clear(); this.df.clear(); this.sets.clear(); this.chars = 0;
+    try { await idb.kbClear(); } catch { /* negeren */ }
+  },
+  info() {
+    return `${this.docs.size} artikel${this.docs.size === 1 ? '' : 'en'} opgeslagen (ongeveer ${Math.max(1, Math.round(this.chars / 1024))} kB tekst).`;
+  },
+};
+if (location.hash === '#debug') window.__kb = kb;
+
+function searchQuery(text) {
+  return text.toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !STOP.has(plain(w)))
+    .slice(0, 8)
+    .join(' ');
+}
+
+async function wikiSearch(query, lang, ms = 4500) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  try {
+    const u = `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}` +
+      '&gsrlimit=3&prop=extracts|info&exintro=1&explaintext=1&exchars=1100&exlimit=max&inprop=url&redirects=1' +
+      '&format=json&formatversion=2&origin=*';
+    const r = await fetch(u, { signal: ac.signal });
+    if (!r.ok) throw new Error('Zoeken mislukt (' + r.status + ')');
+    const j = await r.json();
+    return (j.query?.pages || [])
+      .sort((a, b) => (a.index || 0) - (b.index || 0))
+      .filter((p) => p.extract && p.extract.length > 60)
+      .map((p) => ({
+        id: `${lang}:${p.pageid}`, title: p.title, lang, url: p.fullurl,
+        text: p.extract.replace(/\n{2,}/g, '\n').trim(),
+      }));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function liveSearch(query) {
+  const langs = state.settings.searchLang === 'en' ? ['en'] : ['nl', 'en'];
+  for (const l of langs) {
+    const r = await wikiSearch(query, l);
+    if (r.length) return r;
+  }
+  return [];
+}
+
+// Geeft { mode: 'online' | 'saved', items } of null. Online: zoeken en meteen bewaren. Geen internet: opgeslagen kennis.
+async function gatherKnowledge(text) {
+  if (!state.settings.web) return null;
+  try {
+    const q = searchQuery(text);
+    if (q.length < 4) return null;
+    if (navigator.onLine) {
+      flash('Zoeken op internet…');
+      try {
+        const items = await liveSearch(q);
+        if (items.length) {
+          kb.save(items).catch(() => {});
+          return { mode: 'online', items: items.map((i) => ({ ...i, fetched: Date.now() })) };
+        }
+      } catch (e) { console.warn('Zoeken op internet mislukt', e); }
+    }
+    const found = kb.search(text, 3);
+    if (!found.length) return null;
+    flash('Opgeslagen kennis gebruikt');
+    found.forEach((d) => kb.touch(d));
+    return { mode: 'saved', items: found };
+  } catch (e) {
+    console.warn(e);
+    return null;
+  }
+}
+
+function knowledgeBlock(k, maxChars) {
+  const head = k.mode === 'online'
+    ? 'Informatie van Wikipedia (zojuist opgezocht):'
+    : 'Eerder opgezochte en opgeslagen informatie (kan verouderd zijn; bij elke bron staat de datum):';
+  let out = head;
+  let n = 0;
+  for (const it of k.items) {
+    const label = `\n[${++n}] ${it.title}${k.mode === 'saved' ? ' (opgezocht op ' + fmtDate(it.fetched) + ')' : ''}: `;
+    const room = maxChars - out.length - label.length - 220;
+    if (room < 120) break;
+    out += label + it.text.slice(0, Math.min(KB_SNIPPET, room));
+  }
+  if (n === 0) return '';
+  return out + '\nGebruik dit alleen als het bij de vraag past en zeg waarop je antwoord is gebaseerd. Beantwoordt het de vraag niet, zeg dat dan eerlijk.\n\n';
+}
+
+function renderSources(el, sources) {
+  el.querySelector('.src')?.remove();
+  if (!sources?.length) return;
+  const d = document.createElement('div');
+  d.className = 'src';
+  d.append('Bron: ');
+  sources.forEach((s, i) => {
+    if (i) d.append(' · ');
+    const a = document.createElement('a');
+    a.textContent = s.title;
+    a.href = s.url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    d.append(a);
+    if (s.saved) d.append(' (opgeslagen' + (s.fetched ? ' op ' + fmtDate(s.fetched) : '') + ')');
+  });
+  const meta = el.querySelector('.meta');
+  el.insertBefore(d, meta);
 }
 
 /* ---------- geheugen ---------- */
@@ -749,12 +979,19 @@ function saveDocEditor() {
 
 function renderStudy() {
   const on = !!state.settings.study;
+  const web = !!state.settings.web;
   $('#btnStudy').setAttribute('aria-pressed', String(on));
-  $('#modeNote').textContent = on ? 'Legt stap voor stap uit' : '';
+  $('#btnWeb').setAttribute('aria-pressed', String(web));
+  const parts = [];
+  if (on) parts.push('Legt stap voor stap uit');
+  if (web) parts.push(navigator.onLine ? 'Zoekt op internet' : 'Offline: gebruikt opgeslagen kennis');
+  $('#modeNote').textContent = parts.join(' · ');
 }
+addEventListener('online', renderStudy);
+addEventListener('offline', renderStudy);
 
 /* ---------- gesprek ---------- */
-function buildPrompt(fullImg) {
+function buildPrompt(fullImg, know) {
   const vision = isVision(state.modelId);
   const ctx = state.ctx || 4096;
   const maxTok = Math.max(128, Math.min(state.settings.maxTokens, Math.floor(ctx / 2)));
@@ -762,13 +999,14 @@ function buildPrompt(fullImg) {
   const reserve = fullImg ? 2200 : 0; // een afbeelding kost veel tokens
   const budget = Math.max(600, (ctx - maxTok - 150 - reserve) * 3); // ruwe schatting: 3 tekens per token
   const docMax = Math.floor(budget * 0.65);
+  const knowBlock = know ? knowledgeBlock(know, Math.min(2800, Math.floor(budget * 0.3))) : '';
   const all = state.chat.messages;
 
   // Alleen de meest recente bijlage gaat volledig mee; oudere worden genoemd.
   let docIdx = -1;
   for (let i = all.length - 1; i >= 0; i--) if (all[i].doc) { docIdx = i; break; }
   let truncated = false;
-  const textOf = (m, i) => {
+  const baseText = (m, i) => {
     if (!m.doc) return m.content;
     if (i !== docIdx) return m.content + ` (met bijlage "${m.doc.name}")`;
     let t = m.doc.text;
@@ -777,6 +1015,10 @@ function buildPrompt(fullImg) {
       ? 'Tekst uit een foto (kan leesfouten bevatten):'
       : `Bestand "${m.doc.name}":`;
     return `${head}\n\"\"\"\n${t}\n\"\"\"\n\n${m.content}`;
+  };
+  const textOf = (m, i) => {
+    const t = baseText(m, i);
+    return knowBlock && i === all.length - 1 && m.role === 'user' ? knowBlock + t : t;
   };
 
   let used = sys.length;
@@ -828,6 +1070,7 @@ async function send(text) {
   text = text.trim();
   const pend = state.pending;
   if (!text && !pend) return;
+  const typed = text.length > 0;
   if (!text) {
     text = pend.doc
       ? (state.settings.study ? 'Leg de theorie hierin uit en help me de opdracht stap voor stap te maken.' : 'Vat dit samen.')
@@ -846,12 +1089,18 @@ async function send(text) {
   toBottom();
   saveChat();
 
-  const { messages, maxTok, truncated } = buildPrompt(pend?.full);
-  if (truncated) flash('Bijlage ingekort: het model heeft beperkt geheugen');
   const b = addBubble('assistant', '');
   b.body.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>';
   toBottom();
   setGenerating(true);
+
+  // Internet als het er is, anders wat eerder is opgezocht en bewaard
+  const know = typed && !mm ? await gatherKnowledge(text) : null;
+  const srcs = know
+    ? know.items.map((i) => ({ title: i.title, url: i.url, saved: know.mode === 'saved', fetched: i.fetched }))
+    : null;
+  const { messages, maxTok, truncated } = buildPrompt(pend?.full, know);
+  if (truncated) flash('Bijlage ingekort: het model heeft beperkt geheugen');
 
   let out = '';
   let chunks = 0;
@@ -890,6 +1139,7 @@ async function send(text) {
     if (out) {
       b.body.innerHTML = formatMessage(out);
       if (tps) b.meta.textContent = `${tps.toFixed(1).replace('.', ',')} tokens/s`;
+      renderSources(b.el, srcs);
     } else {
       b.el.remove();
     }
@@ -909,7 +1159,7 @@ async function send(text) {
       refreshModelOptions().then(() => showSetup({ title: 'Kies een kleiner model', msg: 'Het vorige model paste niet in het geheugen.', form: true }));
     }
   } finally {
-    if (out) state.chat.messages.push({ role: 'assistant', content: out });
+    if (out) state.chat.messages.push({ role: 'assistant', content: out, ...(srcs ? { sources: srcs } : {}) });
     await saveChat();
     setGenerating(false);
     if (state.modelId) { setComposerEnabled(true); $('#input').focus(); }
@@ -983,6 +1233,8 @@ function openSettings() {
   $('#setMax').value = String(state.settings.maxTokens);
   $('#setOcr').value = state.settings.ocrLang;
   $('#setBig').checked = !!state.settings.bigCtx;
+  $('#setLang').value = state.settings.searchLang;
+  $('#kbInfo').textContent = kb.info();
   renderPerf();
   openDialog('#settings');
   if (state.webllm) renderCached();
@@ -1042,6 +1294,13 @@ function wireUI() {
   $('#btnDocSave').addEventListener('click', saveDocEditor);
   $('#btnDocCancel').addEventListener('click', () => closeDialog('#docDlg'));
   $('#btnDismiss').addEventListener('click', hideSetup);
+  $('#btnWeb').addEventListener('click', () => { state.settings.web = !state.settings.web; saveSettings(); renderStudy(); });
+  $('#setLang').addEventListener('change', (e) => { state.settings.searchLang = e.target.value; saveSettings(); });
+  $('#btnKbWipe').addEventListener('click', async () => {
+    if (!confirm('Alle opgeslagen zoekresultaten wissen?')) return;
+    await kb.clear();
+    $('#kbInfo').textContent = kb.info();
+  });
   $('#btnStudy').addEventListener('click', () => { state.settings.study = !state.settings.study; saveSettings(); renderStudy(); });
   $('#setOcr').addEventListener('change', (e) => { state.settings.ocrLang = e.target.value; saveSettings(); });
   $('#setBig').addEventListener('change', (e) => { state.settings.bigCtx = e.target.checked; saveSettings(); });
@@ -1105,6 +1364,7 @@ async function main() {
   // Alles wat niet van elkaar afhangt start tegelijk: opslag, GPU-controle en de AI-bibliotheek.
   const controlled = !!navigator.serviceWorker?.controller;
   const chatsP = initChats().then(() => { renderAll(); renderStatus(); });
+  kb.load(); // kennisbank op de achtergrond inladen
   const gpuP = detectGPU();
   const libP = (async () => {
     const m = await loadLib(); // de service worker bewaart de bibliotheek zelf voor offline gebruik

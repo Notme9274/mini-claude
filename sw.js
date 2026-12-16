@@ -1,7 +1,7 @@
 // Service worker voor Mini Claude: maakt de app en de AI-bibliotheek offline beschikbaar.
 // De modelbestanden zelf (huggingface.co) worden door WebLLM zelf in de browsercache bewaard; die laten we met rust.
 
-const VERSION = 'v6';
+const VERSION = 'v7';
 const SHELL_CACHE = `miniai-shell-${VERSION}`;
 // Vaste naam: de bibliotheek heeft een vastgepinde versie in de URL en hoeft bij app-updates niet opnieuw gedownload te worden.
 const LIB_CACHE = 'miniai-lib';
