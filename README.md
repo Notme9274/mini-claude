@@ -104,4 +104,4 @@ Bij het aanpassen van bestanden verhoog je `VERSION` bovenin `sw.js`, zodat iPad
 
 ## Versies
 
-Huidige versie: **0.5.1 (bèta)**, te zien onderaan Instellingen. Alle regels en de lijst met wijzigingen staan in `CHANGELOG.md`.
+Huidige versie: **0.5.2 (bèta)**, te zien onderaan Instellingen. Alle regels en de lijst met wijzigingen staan in `CHANGELOG.md`.

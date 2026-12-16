@@ -45,7 +45,7 @@ const store = {
 };
 
 // Versie: 0 = bèta. Nieuwe functie -> middelste +1, laatste terug naar 0. Kleine fix -> laatste +1.
-const APP_VERSION = '0.5.1';
+const APP_VERSION = '0.5.2';
 
 document.addEventListener('DOMContentLoaded',()=>{const t=document.querySelector('#verTag');if(t)t.textContent='v'+APP_VERSION;});
 const withTimeout = (p, ms) =>
@@ -1185,16 +1185,19 @@ async function send(text) {
     console.error(err);
     if (raf) cancelAnimationFrame(raf);
     const msg = String(err?.message || err);
-    const lost = /lost|out of memory|OOM|alloc/i.test(msg);
+    const gone = /not loaded|MLCEngine\.reload/i.test(msg);
+    const lost = gone || /lost|out of memory|OOM|alloc/i.test(msg);
     b.body.innerHTML =
       formatMessage(out) +
-      `<p class="err">⚠️ ${lost ? 'Het geheugen van de GPU is vol of de verbinding met de GPU is verbroken. Kies een kleiner model.' : 'Er ging iets mis bij het genereren.'}<br><span class="small">${esc(msg).slice(0, 200)}</span></p>`;
+      `<p class="err">⚠️ ${gone ? 'Het model is door de iPad uit het geheugen gehaald.' : lost ? 'Het geheugen van de GPU is vol of de verbinding met de GPU is verbroken. Kies een kleiner model.' : 'Er ging iets mis bij het genereren.'}<br><span class="small">${esc(msg).slice(0, 200)}</span></p>`;
     if (lost) {
       state.modelId = null;
       state.engine = null;
       setComposerEnabled(false);
       renderStatus();
-      refreshModelOptions().then(() => showSetup({ title: 'Kies een kleiner model', msg: 'Het vorige model paste niet in het geheugen.', form: true }));
+      refreshModelOptions().then(() => showSetup(gone
+        ? { title: 'Model opnieuw laden', msg: 'De iPad haalt een model soms uit het geheugen, bijvoorbeeld als Safari op de achtergrond stond of als het model te groot is. Tik op <b>Downloaden en starten</b> om het opnieuw te laden. Gebeurt het steeds, kies dan een kleiner model.', form: true }
+        : { title: 'Kies een kleiner model', msg: 'Het vorige model paste niet in het geheugen.', form: true }));
     }
   } finally {
     if (out) state.chat.messages.push({ role: 'assistant', content: out, ...(srcs ? { sources: srcs } : {}) });

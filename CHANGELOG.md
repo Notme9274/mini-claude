@@ -6,6 +6,9 @@ Regels (de app is in bèta, dus het eerste getal blijft **0**):
 - **Middelste getal omhoog** (0.5.1 → 0.6.0): nieuwe functie. Het laatste getal gaat dan terug naar 0.
 - **Eerste getal omhoog**: pas bij de echte, niet-bèta versie. Daarna gaan de andere twee terug naar 0.
 
+## 0.5.2
+- Als de iPad het model uit het geheugen haalt, vraagt de app nu om het opnieuw te laden in plaats van een Engelse foutmelding te tonen.
+
 ## 0.5.1
 - Versienummer staat nu ook naast de naam bovenaan.
 
