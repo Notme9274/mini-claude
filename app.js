@@ -45,7 +45,7 @@ const store = {
 };
 
 // Versie: 0 = bèta. Nieuwe functie -> middelste +1, laatste terug naar 0. Kleine fix -> laatste +1.
-const APP_VERSION = '0.6.0';
+const APP_VERSION = '0.6.1';
 
 document.addEventListener('DOMContentLoaded',()=>{const t=document.querySelector('#verTag');if(t)t.textContent='v'+APP_VERSION;});
 const withTimeout = (p, ms) =>
@@ -1295,22 +1295,35 @@ async function nukeAll() {
   closeDialog('#settings');
   showSetup({ title: 'Verwijderen…', msg: 'Even geduld, de app wordt leeggemaakt.' });
   const tryDo = async (f) => { try { await f(); } catch (e) { console.warn(e); } };
-  await tryDo(() => state.engine?.unload());
+  await tryDo(() => withTimeout(state.engine?.unload(), 5000));
   state.engine = null;
   await tryDo(async () => {
     for (const m of state.models || []) await withTimeout(state.webllm.deleteModelAllInfoInCache(m.model_id), 5000);
   });
-  await tryDo(async () => { for (const k of await caches.keys()) await caches.delete(k); }); // ook modellen die de app was vergeten
-  await tryDo(async () => {
-    const dbs = (await indexedDB.databases?.()) || [];
-    await Promise.all(dbs.filter((d) => d.name).map((d) => new Promise((res) => {
-      const r = indexedDB.deleteDatabase(d.name);
-      r.onsuccess = r.onerror = r.onblocked = () => res();
-    })));
-  });
+  const wipeStorage = async () => {
+    await tryDo(async () => { for (const k of await caches.keys()) await caches.delete(k); });
+    await tryDo(async () => {
+      const dbs = (await indexedDB.databases?.()) || [];
+      await Promise.all(dbs.filter((d) => d.name).map((d) => new Promise((res) => {
+        const r = indexedDB.deleteDatabase(d.name);
+        r.onsuccess = r.onerror = r.onblocked = () => res();
+        setTimeout(res, 4000);
+      })));
+    });
+    await tryDo(async () => { // ook bestanden in de privé-bestandsopslag van de browser
+      const root = await navigator.storage.getDirectory();
+      for await (const name of root.keys()) await root.removeEntry(name, { recursive: true });
+    });
+  };
+  await wipeStorage();
   await tryDo(() => idb.clear());
-  try { localStorage.clear(); sessionStorage.clear(); } catch { /* negeren */ }
   await tryDo(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); });
+  await wipeStorage(); // nog een keer, voor wat tijdens het wissen opnieuw is aangemaakt
+  let left = null, names = [];
+  await tryDo(async () => { left = (await navigator.storage.estimate()).usage; });
+  await tryDo(async () => { names = [...(await caches.keys()), ...(((await indexedDB.databases?.()) || []).map((d) => d.name))]; });
+  try { localStorage.clear(); sessionStorage.clear(); } catch { /* negeren */ }
+  try { sessionStorage.setItem('miniai.nuked', JSON.stringify({ left, names })); } catch { /* negeren */ }
   location.reload();
 }
 
@@ -1420,12 +1433,25 @@ function maybeShowInstallHint() {
   if (ios && !standalone && !store.get('hintClosed', false)) $('#installHint').hidden = false;
 }
 
+function nukeReport() {
+  let r = null;
+  try { r = JSON.parse(sessionStorage.getItem('miniai.nuked') || 'null'); sessionStorage.removeItem('miniai.nuked'); } catch { /* negeren */ }
+  if (!r) return;
+  const mb = r.left != null ? Math.round(r.left / 1048576) : null;
+  setTimeout(() => alert(
+    mb == null ? 'Alles is verwijderd.'
+      : mb < 50 ? `Alles is verwijderd. De app gebruikt nu nog ${mb} MB. Het getal in Instellingen kan even achterlopen.`
+        : `Verwijderd, maar de browser meldt nog ${mb} MB.` + (r.names.length ? ` Overgebleven: ${r.names.join(', ')}.` : '') +
+        ' Open dan Instellingen > Apps > Safari > Geavanceerd > Websitegegevens, zoek notme9274.github.io en veeg het weg.'), 800);
+}
+
 async function main() {
   const T0 = performance.now();
   const perf = (state.perf = {});
   const lap = (k) => { perf[k] = (performance.now() - T0) / 1000; };
 
   wireUI();
+  nukeReport();
   renderStudy();
   setComposerEnabled(false);
   maybeShowInstallHint();

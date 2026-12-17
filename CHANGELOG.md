@@ -6,6 +6,9 @@ Regels (de app is in bèta, dus het eerste getal blijft **0**):
 - **Middelste getal omhoog** (0.5.1 → 0.6.0): nieuwe functie. Het laatste getal gaat dan terug naar 0.
 - **Eerste getal omhoog**: pas bij de echte, niet-bèta versie. Daarna gaan de andere twee terug naar 0.
 
+## 0.6.1
+- "Alle data verwijderen" wist nu grondiger (ook de privé-bestandsopslag, twee keer) en toont daarna hoeveel MB er nog over is.
+
 ## 0.6.0
 - Nieuwe knop in Instellingen: "Alle data van de app verwijderen". Wist alle modellen (ook vergeten), gesprekken, kennisbank en instellingen.
 
