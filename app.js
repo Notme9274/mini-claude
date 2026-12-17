@@ -45,7 +45,7 @@ const store = {
 };
 
 // Versie: 0 = bèta. Nieuwe functie -> middelste +1, laatste terug naar 0. Kleine fix -> laatste +1.
-const APP_VERSION = '0.5.3';
+const APP_VERSION = '0.6.0';
 
 document.addEventListener('DOMContentLoaded',()=>{const t=document.querySelector('#verTag');if(t)t.textContent='v'+APP_VERSION;});
 const withTimeout = (p, ms) =>
@@ -1288,6 +1288,32 @@ function openSettings() {
   if (state.webllm) renderCached();
 }
 
+// Alles weg: modellen, gesprekken, kennisbank, instellingen en app-bestanden. Daarna begint de app opnieuw.
+async function nukeAll() {
+  if (state.generating || state.loading) return;
+  if (!confirm('ALLES van Mini Claude op dit apparaat verwijderen? Dit wist alle gedownloade modellen, gesprekken, geheugen, kennisbank en instellingen. Daarna begint de app helemaal opnieuw.')) return;
+  closeDialog('#settings');
+  showSetup({ title: 'Verwijderen…', msg: 'Even geduld, de app wordt leeggemaakt.' });
+  const tryDo = async (f) => { try { await f(); } catch (e) { console.warn(e); } };
+  await tryDo(() => state.engine?.unload());
+  state.engine = null;
+  await tryDo(async () => {
+    for (const m of state.models || []) await withTimeout(state.webllm.deleteModelAllInfoInCache(m.model_id), 5000);
+  });
+  await tryDo(async () => { for (const k of await caches.keys()) await caches.delete(k); }); // ook modellen die de app was vergeten
+  await tryDo(async () => {
+    const dbs = (await indexedDB.databases?.()) || [];
+    await Promise.all(dbs.filter((d) => d.name).map((d) => new Promise((res) => {
+      const r = indexedDB.deleteDatabase(d.name);
+      r.onsuccess = r.onerror = r.onblocked = () => res();
+    })));
+  });
+  await tryDo(() => idb.clear());
+  try { localStorage.clear(); sessionStorage.clear(); } catch { /* negeren */ }
+  await tryDo(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); });
+  location.reload();
+}
+
 async function wipeAll() {
   if (state.generating) return;
   if (!confirm('Alle opgeslagen gesprekken wissen? Je geheugennotitie blijft bewaard.')) return;
@@ -1370,6 +1396,7 @@ function wireUI() {
     saveSettings();
   });
   $('#btnWipe').addEventListener('click', wipeAll);
+  $('#btnNuke').addEventListener('click', nukeAll);
   $('#setMemory').addEventListener('input', (e) => { state.settings.memory = e.target.value; saveSettings(); });
   $('#setSystem').addEventListener('input', (e) => { state.settings.system = e.target.value; saveSettings(); });
   $('#setTemp').addEventListener('input', (e) => {
