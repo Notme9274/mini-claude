@@ -45,7 +45,7 @@ const store = {
 };
 
 // Versie: 0 = bèta. Nieuwe functie -> middelste +1, laatste terug naar 0. Kleine fix -> laatste +1.
-const APP_VERSION = '0.5.2';
+const APP_VERSION = '0.5.3';
 
 document.addEventListener('DOMContentLoaded',()=>{const t=document.querySelector('#verTag');if(t)t.textContent='v'+APP_VERSION;});
 const withTimeout = (p, ms) =>
@@ -659,7 +659,7 @@ async function _refreshModelOptions() {
     o.value = m.model_id;
     const short = m.model_id.endsWith('-1k') ? ' · korte context' : '';
     const vis = isVision(m.model_id) ? ' · leest afbeeldingen' : '';
-    o.textContent = `${shortName(m.model_id)}${short}${vis} · ${gb(m.vram_required_MB || 0)} GB${cached ? ' · ✓ gedownload' : ''}`;
+    o.textContent = `${shortName(m.model_id)}${short}${vis} · ${gb(m.vram_required_MB || 0)} GB${cached ? ' · ✓ gedownload' : ''}${store.get('bad', []).includes(m.model_id) ? ' · ⚠ liep hier vast' : ''}`;
     sel.appendChild(o);
   }
   const has = (id) => [...sel.options].some((o) => o.value === id);
@@ -1185,18 +1185,25 @@ async function send(text) {
     console.error(err);
     if (raf) cancelAnimationFrame(raf);
     const msg = String(err?.message || err);
-    const gone = /not loaded|MLCEngine\.reload/i.test(msg);
+    const gone = /not loaded|MLCEngine\.reload|disposed/i.test(msg);
     const lost = gone || /lost|out of memory|OOM|alloc/i.test(msg);
     b.body.innerHTML =
       formatMessage(out) +
       `<p class="err">⚠️ ${gone ? 'Het model is door de iPad uit het geheugen gehaald.' : lost ? 'Het geheugen van de GPU is vol of de verbinding met de GPU is verbroken. Kies een kleiner model.' : 'Er ging iets mis bij het genereren.'}<br><span class="small">${esc(msg).slice(0, 200)}</span></p>`;
     if (lost) {
+      const crashedId = state.modelId;
+      if (crashedId) { const bad = store.get('bad', []); if (!bad.includes(crashedId)) store.set('bad', [...bad, crashedId]); }
       state.modelId = null;
       state.engine = null;
       setComposerEnabled(false);
       renderStatus();
-      refreshModelOptions().then(() => showSetup(gone
-        ? { title: 'Model opnieuw laden', msg: 'De iPad haalt een model soms uit het geheugen, bijvoorbeeld als Safari op de achtergrond stond of als het model te groot is. Tik op <b>Downloaden en starten</b> om het opnieuw te laden. Gebeurt het steeds, kies dan een kleiner model.', form: true }
+      refreshModelOptions().then(() => {
+        // kies automatisch het kleinste model dat hier nog niet is vastgelopen
+        const bad = store.get('bad', []);
+        const alt = [...state.models].filter((m) => !bad.includes(m.model_id) && !isVision(m.model_id)).sort((a, b) => (a.vram_required_MB || 0) - (b.vram_required_MB || 0))[0];
+        if (alt) { $('#modelSelect').value = alt.model_id; updateModelHint(); }
+      }).then(() => showSetup(gone
+        ? { title: 'Model opnieuw laden', msg: 'De iPad haalt een model soms uit het geheugen, bijvoorbeeld als Safari op de achtergrond stond of als het model te groot is. Dit model is hier vastgelopen. Ik heb het kleinste model dat nog niet is vastgelopen alvast gekozen. Tik op de knop om het te laden.', form: true }
         : { title: 'Kies een kleiner model', msg: 'Het vorige model paste niet in het geheugen.', form: true }));
     }
   } finally {
