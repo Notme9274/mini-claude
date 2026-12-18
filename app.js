@@ -45,7 +45,7 @@ const store = {
 };
 
 // Versie: 0 = bèta. Nieuwe functie -> middelste +1, laatste terug naar 0. Kleine fix -> laatste +1.
-const APP_VERSION = '0.7.1';
+const APP_VERSION = '0.7.2';
 
 document.addEventListener('DOMContentLoaded',()=>{const t=document.querySelector('#verTag');if(t)t.textContent='v'+APP_VERSION;});
 const withTimeout = (p, ms) =>
@@ -762,6 +762,7 @@ async function loadModel(id) {
     state.ctx = chatOpts?.context_window_size || rec?.overrides?.context_window_size || 4096;
     if (state.perf) state.perf.model = (performance.now() - state.loadStart) / 1000;
     state.modelId = id;
+    state.loadedAt = Date.now();
     store.set('lastModel', id);
     dl.add(id);
     store.set('loadingModel', null);
@@ -1140,7 +1141,17 @@ async function send(text) {
   setGenerating(true);
 
   // Internet als het er is, anders wat eerder is opgezocht en bewaard
-  const know = typed && !mm ? await gatherKnowledge(text) : null;
+  state.searching = true; state.cancelSearch = false;
+  let know = null;
+  try { know = typed && !mm ? await gatherKnowledge(text) : null; } finally { state.searching = false; }
+  if (state.cancelSearch) {
+    state.cancelSearch = false;
+    state.chat.messages.pop(); // de vraag wordt niet verstuurd
+    $('#input').value = text;
+    setGenerating(false);
+    renderAll();
+    return;
+  }
   const srcs = know
     ? know.items.map((i) => ({ title: i.title, url: i.url, saved: know.mode === 'saved', fetched: i.fetched }))
     : null;
@@ -1192,6 +1203,14 @@ async function send(text) {
     console.error(err);
     if (raf) cancelAnimationFrame(raf);
     const msg = String(err?.message || err);
+    try {
+      store.set('lastErr', {
+        t: Date.now(), msg: msg.slice(0, 160), model: state.modelId, web: !!know, mode: know?.mode || null,
+        chars: messages.reduce((n, m) => n + (typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content).length), 0),
+        ctx: state.ctx, maxTok, secAfterLoad: state.loadedAt ? Math.round((Date.now() - state.loadedAt) / 1000) : null,
+        gpu: state.gpuInfo?.test,
+      });
+    } catch { /* negeren */ }
     const gone = /not loaded|MLCEngine\.reload|disposed/i.test(msg);
     const lost = gone || /lost|out of memory|OOM|alloc/i.test(msg);
     b.body.innerHTML =
@@ -1282,6 +1301,10 @@ function renderPerf() {
   const p = state.perf || {};
   const f = (k, label) => (p[k] != null ? `${label} ${p[k].toFixed(1).replace('.', ',')} s` : null);
   const parts = [f('lib', 'bibliotheek'), f('ready', 'klaar voor model'), f('model', 'model laden')].filter(Boolean);
+  const e = store.get('lastErr', null);
+  $('#errInfo').textContent = e
+    ? `Laatste fout (${new Date(e.t).toLocaleString('nl-NL')}): ${e.msg} | model ${e.model || '?'} | zoeken ${e.web ? e.mode : 'nee'} | prompt ${e.chars} tekens | context ${e.ctx} | ${e.secAfterLoad ?? '?'} s na laden | GPU-test ${e.gpu || '?'}`
+    : '';
   const g = state.gpuInfo;
   $('#gpuInfo').textContent = g
     ? `GPU-controle: ${g.test} · ${g.f16 ? 'snel (f16)' : 'compatibel (f32)'} · max. buffer ${g.maxBuffer ? Math.round(g.maxBuffer / 1048576) : '?'} MB.`
@@ -1365,7 +1388,11 @@ function autosize() {
 function wireUI() {
   $('#composer').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (state.generating) { try { state.engine.interruptGenerate(); } catch { /* negeren */ } return; }
+    if (state.generating) {
+      if (state.searching) { state.cancelSearch = true; return; } // nog aan het zoeken: de motor draait nog niet
+      try { state.engine.interruptGenerate(); } catch { /* negeren */ }
+      return;
+    }
     const v = $('#input').value;
     if (!v.trim() && !state.pending) return;
     $('#input').value = '';
