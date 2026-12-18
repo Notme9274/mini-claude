@@ -45,7 +45,7 @@ const store = {
 };
 
 // Versie: 0 = bèta. Nieuwe functie -> middelste +1, laatste terug naar 0. Kleine fix -> laatste +1.
-const APP_VERSION = '0.7.0';
+const APP_VERSION = '0.7.1';
 
 document.addEventListener('DOMContentLoaded',()=>{const t=document.querySelector('#verTag');if(t)t.textContent='v'+APP_VERSION;});
 const withTimeout = (p, ms) =>
@@ -348,7 +348,7 @@ function renderChatList() {
 // 60 belangrijkste zoekwoorden. Dubbele artikelen worden samengevoegd (zelfde id). Bij te veel artikelen
 // of tekst gaat het minst recent gebruikte artikel eruit. De zoekindex staat in het geheugen en wordt
 // bij het opstarten uit die zoekwoorden opgebouwd, dus er is geen zware verwerking nodig.
-const KB_SNIPPET = 900;
+const KB_SNIPPET = 450;
 const STOP = new Set((
   'de het een en van in op te dat die dit deze is zijn was waren wordt worden voor met als aan bij om ook maar of niet wel dan nog naar uit door over ' +
   'wat wie hoe waarom waar wanneer welke welk kan kun kunt je jij jou mij me mijn ik we ons uw hij zij ze er hier daar leg uitleg vertel geef maak help even graag alsjeblieft ' +
@@ -534,7 +534,7 @@ function knowledgeBlock(k, maxChars) {
     : 'Eerder opgezochte en opgeslagen informatie (kan verouderd zijn; bij elke bron staat de datum):';
   let out = head;
   let n = 0;
-  for (const it of k.items) {
+  for (const it of k.items.slice(0, 2)) {
     const label = `\n[${++n}] ${it.title}${k.mode === 'saved' ? ' (opgezocht op ' + fmtDate(it.fetched) + ')' : ''}: `;
     const room = maxChars - out.length - label.length - 220;
     if (room < 120) break;
@@ -1044,7 +1044,7 @@ function buildPrompt(fullImg, know) {
   const reserve = fullImg ? 2200 : 0; // een afbeelding kost veel tokens
   const budget = Math.max(600, (ctx - maxTok - 150 - reserve) * 3); // ruwe schatting: 3 tekens per token
   const docMax = Math.floor(budget * 0.65);
-  const knowBlock = know ? knowledgeBlock(know, Math.min(2800, Math.floor(budget * 0.3))) : '';
+  const knowBlock = know ? knowledgeBlock(know, Math.min(1100, Math.floor(budget * 0.2))) : '';
   const all = state.chat.messages;
 
   // Alleen de meest recente bijlage gaat volledig mee; oudere worden genoemd.
@@ -1197,6 +1197,12 @@ async function send(text) {
     b.body.innerHTML =
       formatMessage(out) +
       `<p class="err">⚠️ ${gone ? 'Het model is door de iPad uit het geheugen gehaald.' : lost ? 'Het geheugen van de GPU is vol of de verbinding met de GPU is verbroken. Kies een kleiner model.' : 'Er ging iets mis bij het genereren.'}<br><span class="small">${esc(msg).slice(0, 200)}</span></p>`;
+    if (lost && know && state.settings.web) { // crash met zoekresultaten: zoeken uitzetten zodat het model weer bruikbaar is
+      state.settings.web = false;
+      saveSettings();
+      try { renderStudy(); } catch { /* negeren */ }
+      flash('Zoeken is uitgezet omdat het model crashte met zoekresultaten');
+    }
     if (lost) {
       const crashedId = state.modelId;
       if (crashedId) { const bad = store.get('bad', []); if (!bad.includes(crashedId)) store.set('bad', [...bad, crashedId]); }
