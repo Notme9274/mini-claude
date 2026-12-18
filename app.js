@@ -45,7 +45,7 @@ const store = {
 };
 
 // Versie: 0 = bèta. Nieuwe functie -> middelste +1, laatste terug naar 0. Kleine fix -> laatste +1.
-const APP_VERSION = '0.6.1';
+const APP_VERSION = '0.7.0';
 
 document.addEventListener('DOMContentLoaded',()=>{const t=document.querySelector('#verTag');if(t)t.textContent='v'+APP_VERSION;});
 const withTimeout = (p, ms) =>
@@ -616,7 +616,14 @@ async function detectGPU() {
   try {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) return { ok: false, reason: 'noadapter' };
-    return { ok: true, f16: adapter.features.has('shader-f16') };
+    const f16 = adapter.features.has('shader-f16');
+    const info = { f16, maxBuffer: adapter.limits?.maxBufferSize, maxStorage: adapter.limits?.maxStorageBufferBindingSize, test: 'niet gedaan' };
+    state.gpuInfo = info;
+    try { // korte proef: kan er echt een GPU-apparaat met de juiste opties gemaakt worden?
+      const dev = await withTimeout(adapter.requestDevice({ requiredFeatures: f16 ? ['shader-f16'] : [] }), 5000);
+      if (dev) { info.test = 'gelukt'; try { dev.destroy(); } catch { /* negeren */ } } else info.test = 'te traag';
+    } catch (e) { info.test = 'mislukt: ' + String(e?.message || e).slice(0, 80); }
+    return { ok: true, f16 };
   } catch {
     return { ok: false, reason: 'error' };
   }
@@ -659,7 +666,7 @@ async function _refreshModelOptions() {
     o.value = m.model_id;
     const short = m.model_id.endsWith('-1k') ? ' · korte context' : '';
     const vis = isVision(m.model_id) ? ' · leest afbeeldingen' : '';
-    o.textContent = `${shortName(m.model_id)}${short}${vis} · ${gb(m.vram_required_MB || 0)} GB${cached ? ' · ✓ gedownload' : ''}${store.get('bad', []).includes(m.model_id) ? ' · ⚠ liep hier vast' : ''}`;
+    o.textContent = `${shortName(m.model_id)}${short}${vis} · ${gb(m.vram_required_MB || 0)} GB${cached ? ' · ✓ gedownload' : ''}${store.get('bad', []).includes(m.model_id) ? ' · ⚠ liep hier vast' : (m.vram_required_MB || 0) > 2500 && !isVision(m.model_id) ? ' · zwaar voor een iPad' : ''}`;
     sel.appendChild(o);
   }
   const has = (id) => [...sel.options].some((o) => o.value === id);
@@ -1269,6 +1276,10 @@ function renderPerf() {
   const p = state.perf || {};
   const f = (k, label) => (p[k] != null ? `${label} ${p[k].toFixed(1).replace('.', ',')} s` : null);
   const parts = [f('lib', 'bibliotheek'), f('ready', 'klaar voor model'), f('model', 'model laden')].filter(Boolean);
+  const g = state.gpuInfo;
+  $('#gpuInfo').textContent = g
+    ? `GPU-controle: ${g.test} · ${g.f16 ? 'snel (f16)' : 'compatibel (f32)'} · max. buffer ${g.maxBuffer ? Math.round(g.maxBuffer / 1048576) : '?'} MB.`
+    : '';
   $('#verInfo').textContent = `Mini Claude versie ${APP_VERSION} (bèta)`;
   $('#perfInfo').textContent = parts.length ? 'Laadtijd (laatste keer): ' + parts.join(' · ') + '.' : '';
 }
