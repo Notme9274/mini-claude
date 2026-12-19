@@ -45,7 +45,7 @@ const store = {
 };
 
 // Versie: 0 = bèta. Nieuwe functie -> middelste +1, laatste terug naar 0. Kleine fix -> laatste +1.
-const APP_VERSION = '0.7.2';
+const APP_VERSION = '0.7.3';
 
 document.addEventListener('DOMContentLoaded',()=>{const t=document.querySelector('#verTag');if(t)t.textContent='v'+APP_VERSION;});
 const withTimeout = (p, ms) =>
@@ -724,6 +724,23 @@ function onProgress(r) {
   $('#progressText').textContent = el ? `${base} · ${el} s` : base;
 }
 
+function chatOptsFor(id) {
+  return isVision(id)
+    ? { context_window_size: VISION_CTX }
+    : state.settings.bigCtx && !id.endsWith('-1k') ? { context_window_size: BIG_CTX } : undefined;
+}
+
+// De iPad kan de AI-motor tussendoor weggooien. Dan laden we hetzelfde model stilletjes opnieuw (uit de opslag).
+async function reviveEngine() {
+  const id = state.modelId;
+  try { await withTimeout(state.engine?.unload?.(), 3000); } catch { /* negeren */ }
+  state.engine = new state.webllm.MLCEngine({
+    initProgressCallback: (p) => { $('#status').textContent = 'Model opnieuw laden… ' + Math.round((p?.progress || 0) * 100) + '%'; },
+  });
+  await state.engine.reload(id, chatOptsFor(id));
+  renderStatus();
+}
+
 async function loadModel(id) {
   if (state.loading || !id) return;
   const rec = modelRec(id);
@@ -755,9 +772,7 @@ async function loadModel(id) {
   try {
     if (!state.engine) state.engine = new state.webllm.MLCEngine({ initProgressCallback: onProgress });
     else state.engine.setInitProgressCallback(onProgress);
-    const chatOpts = isVision(id)
-      ? { context_window_size: VISION_CTX }
-      : state.settings.bigCtx && !id.endsWith('-1k') ? { context_window_size: BIG_CTX } : undefined;
+    const chatOpts = chatOptsFor(id);
     await state.engine.reload(id, chatOpts);
     state.ctx = chatOpts?.context_window_size || rec?.overrides?.context_window_size || 4096;
     if (state.perf) state.perf.model = (performance.now() - state.loadStart) / 1000;
@@ -1171,7 +1186,7 @@ async function send(text) {
   };
 
   try {
-    const stream = await state.engine.chat.completions.create({
+    const makeStream = () => state.engine.chat.completions.create({
       messages,
       stream: true,
       temperature: effTemp(),
@@ -1179,6 +1194,14 @@ async function send(text) {
       max_tokens: maxTok,
       stream_options: { include_usage: true },
     });
+    let stream;
+    try { stream = await makeStream(); } catch (e0) {
+      if (!/not loaded|disposed|MLCEngine\.reload/i.test(String(e0?.message || e0))) throw e0;
+      store.set('revived', (store.get('revived', 0) || 0) + 1);
+      b.body.innerHTML = '<span class="small">Model wordt opnieuw geladen…</span>';
+      await reviveEngine();
+      stream = await makeStream();
+    }
     for await (const chunk of stream) {
       const d = chunk.choices?.[0]?.delta?.content;
       if (d) {
